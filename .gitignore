@@ -1,0 +1,27 @@
+# Python environments
+.venv/
+.venv*/
+.ven/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+*.app
+*.dmg
+
+# macOS
+.DS_Store
+
+# Development files
+*.bak
+*.pre_*
+*.log
+
+# IDE settings
+.vscode/
+.idea/
