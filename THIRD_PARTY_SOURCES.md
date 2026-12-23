@@ -74,3 +74,22 @@ components that are not included in the optimized bundle.
 
 The MIT license governing .dot does not supersede the
 licenses governing third-party components.
+
+## Official source distribution locations
+
+Qt source archives:
+https://download.qt.io/archive/qt/6.12/6.12.1/
+
+Qt for Python source releases:
+https://download.qt.io/official_releases/QtForPython/
+
+The version-specific upstream Git references listed above
+provide additional source retrieval locations.
+
+The .dot project uses upstream binary wheels and does not
+intentionally modify the Qt, PySide6 or Shiboken6 source code.
+Bundle optimization removes unused components.
+
+Application source code, dependency versions and packaging
+scripts are available at:
+https://github.com/DrDaher/Dot
