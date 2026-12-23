@@ -53,31 +53,25 @@ class SidebarSplitterHandle(QSplitterHandle):
 
                 # Horizontal divider
 
-                painter.drawLine(8, y, x - 15, y)
-                painter.drawLine(x + 15, y, self.width() - 8, y)
+                painter.drawLine(8, y, x - 9, y)
+                painter.drawLine(x + 9, y, self.width() - 8, y)
 
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(color))
 
-                for offset in (-8, 0, 8):
-                    painter.drawEllipse(QPoint(x + offset, y), 3, 3)
+                painter.drawEllipse(QPoint(x, y), 3, 3)
 
             else:
 
                 # Vertical divider
 
-                painter.drawLine(x, 0, x, y - 15)
-                painter.drawLine(x, y + 15, x, self.height())
+                painter.drawLine(x, 0, x, y - 9)
+                painter.drawLine(x, y + 9, x, self.height())
 
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(color))
 
-                for offset in (-8, 0, 8):
-                    center = y + offset
-
-                    dot_center = QPoint(x, center)
-
-                    painter.drawEllipse(dot_center, 3, 3)
+                painter.drawEllipse(QPoint(x, y), 3, 3)
 
         finally:
             painter.end()
