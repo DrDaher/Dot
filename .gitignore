@@ -25,3 +25,5 @@ dist/
 # IDE settings
 .vscode/
 .idea/
+
+release/
