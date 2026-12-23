@@ -1,7 +1,7 @@
 from pathlib import Path
 from collections import Counter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QTreeView, QFileSystemModel, QSplitter, QSplitterHandle, QHBoxLayout, QPushButton
-from PySide6.QtGui import QPainter, QColor, QPolygon
+from PySide6.QtGui import QPainter, QColor
 from PySide6.QtCore import Qt, Signal, QDir, QPoint
 from theme import SIDEBAR_STYLE, GUTTER_BACKGROUND, HEADER_COLOR, HEADER_BRACKET_COLOR, DIAMOND_COLOR, DIAMOND_HOVER
 from file_icons import FileIcon
@@ -53,15 +53,14 @@ class SidebarSplitterHandle(QSplitterHandle):
 
                 # Horizontal divider
 
-                painter.drawLine(8, y, x - 9, y)
-                painter.drawLine(x + 9, y, self.width() - 8, y)
+                painter.drawLine(8, y, x - 15, y)
+                painter.drawLine(x + 15, y, self.width() - 8, y)
 
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(color))
 
-                diamond = QPolygon([QPoint(x, y - 3), QPoint(x + 3, y), QPoint(x, y + 3), QPoint(x - 3, y)])
-
-                painter.drawPolygon(diamond)
+                for offset in (-8, 0, 8):
+                    painter.drawEllipse(QPoint(x + offset, y), 3, 3)
 
             else:
 
@@ -76,9 +75,9 @@ class SidebarSplitterHandle(QSplitterHandle):
                 for offset in (-8, 0, 8):
                     center = y + offset
 
-                    diamond = QPolygon([QPoint(x, center - 3), QPoint(x + 3, center), QPoint(x, center + 3), QPoint(x - 3, center)])
+                    dot_center = QPoint(x, center)
 
-                    painter.drawPolygon(diamond)
+                    painter.drawEllipse(dot_center, 3, 3)
 
         finally:
             painter.end()
@@ -124,9 +123,9 @@ class DiamondDivider(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(DIAMOND_COLOR))
 
-            diamond = QPolygon([QPoint(x, y - 3), QPoint(x + 3, y), QPoint(x, y + 3), QPoint(x - 3, y)])
+            dot_center = QPoint(x, y)
 
-            painter.drawPolygon(diamond)
+            painter.drawEllipse(dot_center, 3, 3)
 
         finally:
             painter.end()
@@ -266,9 +265,9 @@ class WorkingFileItem(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(DIAMOND_COLOR))
 
-            diamond = QPolygon([QPoint(x, y - 3), QPoint(x + 3, y), QPoint(x, y + 3), QPoint(x - 3, y)])
+            dot_center = QPoint(x, y)
 
-            painter.drawPolygon(diamond)
+            painter.drawEllipse(dot_center, 3, 3)
 
         finally:
             painter.end()
