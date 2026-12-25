@@ -77,6 +77,13 @@ class DotHighlighter(QSyntaxHighlighter):
         fmt.setForeground(QColor(color))
         return fmt
 
+    def set_colors(self, colors):
+        self.purple = self.make_format(colors["purple"])
+        self.blue = self.make_format(colors["blue"])
+        self.white = self.make_format(colors["white"])
+        self.grey = self.make_format(colors["grey"])
+        self.rehighlight()
+
     def text_length(self, text):
         return len(text.encode("utf-16-le")) // 2
 

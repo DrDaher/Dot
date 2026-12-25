@@ -9,9 +9,10 @@ from PySide6.QtWidgets import (
     QFileDialog
 )
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QSettings
 
 from editor import DotEditor
+from editor_preferences import load_editor_preferences, apply_editor_font
 
 
 class DotWorkspace(QWidget):
@@ -41,6 +42,29 @@ class DotWorkspace(QWidget):
         self.search_panel = SearchPanel(self)
         layout.addWidget(self.search_panel)
         layout.addWidget(self.stack, 1)
+
+    def apply_preferences_to_editor(self, editor):
+
+        settings = QSettings("DotEditor", "Dot")
+        family, size, colors = load_editor_preferences(settings)
+
+        apply_editor_font(editor, family, size)
+        editor.highlighter.set_colors(colors)
+
+        editor.setTabStopDistance(
+            editor.fontMetrics().horizontalAdvance(" ") * editor.indent_size
+        )
+
+        editor.update_line_number_width()
+        editor.updateGeometry()
+        editor.line_number_area.update()
+        editor.reset_caret()
+        editor.viewport().update()
+
+    def apply_editor_preferences(self):
+
+        for editor in self.documents.values():
+            self.apply_preferences_to_editor(editor)
 
     def current_editor(self):
 
@@ -82,6 +106,7 @@ class DotWorkspace(QWidget):
         editor.set_language(path)
         editor.setPlainText(content)
         editor.detect_indentation()
+        self.apply_preferences_to_editor(editor)
         editor.document().setModified(False)
 
         editor.document().modificationChanged.connect(

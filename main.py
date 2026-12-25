@@ -348,9 +348,9 @@ class DotWindow(QMainWindow):
 
         self.add_action(search_menu, "Find...", "Ctrl+F", lambda: self.workspace.search_panel.open_panel(False))
 
-        self.add_action(search_menu, "Find Next", "Ctrl+G", self.workspace.search_panel.find_next)
+        self.add_action(search_menu, "Find Next", None, self.workspace.search_panel.find_next)
 
-        self.add_action(search_menu, "Find Previous", "Ctrl+Shift+G", self.workspace.search_panel.find_previous)
+        self.add_action(search_menu, "Find Previous", None, self.workspace.search_panel.find_previous)
 
         search_menu.addSeparator()
 
@@ -390,6 +390,25 @@ class DotWindow(QMainWindow):
         )
 
         about_action.setMenuRole(QAction.MenuRole.AboutRole)
+
+        preferences_action = self.add_action(
+            help_menu,
+            "Preferences…",
+            "Ctrl+,",
+            self.show_preferences
+        )
+
+        preferences_action.setMenuRole(
+            QAction.MenuRole.PreferencesRole
+        )
+
+    def show_preferences(self):
+
+        from settings_dialog import SettingsDialog
+
+        dialog = SettingsDialog(self)
+        dialog.exec()
+
 
     # ==========================================
     # FILE OPERATIONS

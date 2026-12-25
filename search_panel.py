@@ -123,6 +123,14 @@ class SearchPanel(QWidget):
 
         self.workspace.active_document_changed.connect(self.document_changed)
 
+        self.previous_shortcut = QShortcut(
+            QKeySequence("Shift+Return"), self.find_input
+        )
+        self.previous_shortcut.setContext(
+            Qt.ShortcutContext.WidgetShortcut
+        )
+        self.previous_shortcut.activated.connect(self.find_previous)
+
         self.escape_shortcut = QShortcut(QKeySequence("Esc"), self)
         self.escape_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.escape_shortcut.activated.connect(self.close_panel)
