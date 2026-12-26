@@ -1,10 +1,10 @@
 from pathlib import Path
 from collections import Counter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QTreeView, QFileSystemModel, QSplitter, QSplitterHandle, QHBoxLayout, QPushButton
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QTreeView, QFileSystemModel, QSplitter, QSplitterHandle, QHBoxLayout, QPushButton, QMenu
 from PySide6.QtGui import QPainter, QColor
-from PySide6.QtCore import Qt, Signal, QDir, QPoint
+from PySide6.QtCore import Qt, Signal, QDir, QPoint, QSize
 from theme import SIDEBAR_STYLE, GUTTER_BACKGROUND, HEADER_COLOR, HEADER_BRACKET_COLOR, DIAMOND_COLOR, DIAMOND_HOVER
-from file_icons import FileIcon
+from file_icons import FileIcon, MaterialIconProvider
 
 FOLDER_COLORS = [
     "#AD8BC9",  # Purple
@@ -275,10 +275,17 @@ class DotSidebar(QWidget):
     file_requested = Signal(str)
     file_close_requested = Signal(str)
     folder_requested = Signal()
+    create_project_requested = Signal()
+    new_project_file_requested = Signal(str)
+    new_project_folder_requested = Signal(str)
+    reveal_project_requested = Signal(str)
+    close_project_requested = Signal()
+    hide_project_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.folder_colors = {}
+        self.project_root = None
 
         self.setObjectName("dotSidebar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -350,8 +357,8 @@ class DotSidebar(QWidget):
         self.folder_button.setFixedSize(26, 26)
         self.folder_button.setFlat(True)
         self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.folder_button.setToolTip("Open Project Folder")
-        self.folder_button.clicked.connect(self.folder_requested.emit)
+        self.folder_button.setToolTip("Project Options")
+        self.folder_button.clicked.connect(self.show_project_menu)
 
         project_header_layout.addSpacing(26)
         project_header_layout.addWidget(self.project_header, 1)
@@ -364,13 +371,17 @@ class DotSidebar(QWidget):
         # ==========================================
 
         self.model = QFileSystemModel(self)
+        self.material_icon_provider = MaterialIconProvider()
+        self.model.setIconProvider(self.material_icon_provider)
         self.model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.NoDotAndDotDot)
         self.model.setReadOnly(True)
 
         self.tree = QTreeView()
         self.tree.setModel(self.model)
+        self.tree.hide()
+        self.tree.setIconSize(QSize(16, 16))
         self.tree.setHeaderHidden(True)
-        self.tree.setIndentation(16)
+        self.tree.setIndentation(12)
         self.tree.setAnimated(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -379,6 +390,18 @@ class DotSidebar(QWidget):
             self.tree.hideColumn(column)
 
         self.tree.doubleClicked.connect(self.open_project_file)
+
+        for widget in (self.project_panel, self.tree):
+            widget.setContextMenuPolicy(
+                Qt.ContextMenuPolicy.CustomContextMenu
+            )
+            widget.customContextMenuRequested.connect(
+                lambda pos, w=widget:
+                    self.show_project_menu(
+                        position=(w.viewport() if w is self.tree else w).mapToGlobal(pos),
+                        index=w.indexAt(pos) if w is self.tree else None
+                    )
+            )
 
         project_layout.addWidget(self.tree)
         project_layout.setStretch(1, 1)
@@ -399,11 +422,81 @@ class DotSidebar(QWidget):
     # PROJECT OPERATIONS
     # ==========================================
 
+    def show_project_menu(self, checked=False, position=None, index=None):
+
+        menu = QMenu(self)
+
+        menu.addAction("Open Project…", self.folder_requested.emit)
+        menu.addAction("Create Project…", self.create_project_requested.emit)
+
+        if self.project_root:
+
+            selected = Path(self.project_root)
+
+            if index is None:
+                index = self.tree.currentIndex()
+
+            if index.isValid():
+                candidate = Path(self.model.filePath(index))
+                if candidate.exists():
+                    selected = candidate
+
+            destination = selected if selected.is_dir() else selected.parent
+
+            menu.addSeparator()
+
+            menu.addAction(
+                "New File…",
+                lambda: self.new_project_file_requested.emit(str(destination))
+            )
+
+            menu.addAction(
+                "New Folder…",
+                lambda: self.new_project_folder_requested.emit(str(destination))
+            )
+
+            menu.addSeparator()
+
+            menu.addAction(
+                "Reveal in Finder",
+                lambda: self.reveal_project_requested.emit(str(selected))
+            )
+
+            menu.addAction(
+                "Close Project",
+                self.close_project_requested.emit
+            )
+
+        menu.addSeparator()
+
+        menu.addAction(
+            "Hide Project Panel",
+            self.hide_project_requested.emit
+        )
+
+        if position is None:
+            position = self.folder_button.mapToGlobal(
+                QPoint(0, self.folder_button.height())
+            )
+
+        menu.exec(position)
+
+    def clear_project(self):
+
+        self.project_root = None
+        self.tree.collapseAll()
+        self.tree.clearSelection()
+        self.tree.hide()
+        self.project_header.setText("PROJECT")
+
     def set_project(self, folder):
         folder = str(Path(folder).resolve())
+        self.project_root = folder
 
-        self.model.setRootPath(folder)
-        self.tree.setRootIndex(self.model.index(folder))
+        self.tree.collapseAll()
+
+        root_index = self.model.setRootPath(folder)
+        self.tree.setRootIndex(root_index)
         self.project_header.setText(Path(folder).name.upper())
 
         self.tree.show()

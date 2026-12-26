@@ -1,4 +1,5 @@
 from pathlib import Path
+from file_encoding import read_document, write_document
 from search_panel import SearchPanel
 from PySide6.QtWidgets import (
     QWidget,
@@ -26,6 +27,7 @@ class DotWorkspace(QWidget):
 
         self.documents = {}
         self.active_path = None
+        self.activation_history = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -40,7 +42,6 @@ class DotWorkspace(QWidget):
         self.stack.addWidget(self.welcome)
         layout.setSpacing(0)
         self.search_panel = SearchPanel(self)
-        layout.addWidget(self.search_panel)
         layout.addWidget(self.stack, 1)
 
     def apply_preferences_to_editor(self, editor):
@@ -50,6 +51,12 @@ class DotWorkspace(QWidget):
 
         apply_editor_font(editor, family, size)
         editor.highlighter.set_colors(colors)
+
+        editor.highlighter.set_monochrome(
+            settings.value(
+                "editor/monochrome", False, type=bool
+            )
+        )
 
         editor.setTabStopDistance(
             editor.fontMetrics().horizontalAdvance(" ") * editor.indent_size
@@ -65,6 +72,12 @@ class DotWorkspace(QWidget):
 
         for editor in self.documents.values():
             self.apply_preferences_to_editor(editor)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if hasattr(self, "search_panel"):
+            self.search_panel.reposition()
 
     def current_editor(self):
 
@@ -83,14 +96,7 @@ class DotWorkspace(QWidget):
 
         try:
 
-            with open(
-                path,
-                "r",
-                encoding="utf-8",
-                newline=""
-            ) as file:
-
-                content = file.read()
+            content, encoding, bom, newline = read_document(path)
 
         except (OSError, UnicodeError) as error:
 
@@ -103,6 +109,9 @@ class DotWorkspace(QWidget):
             return
 
         editor = DotEditor()
+        editor.file_encoding = encoding
+        editor.file_bom = bom
+        editor.file_newline = newline
         editor.set_language(path)
         editor.setPlainText(content)
         editor.detect_indentation()
@@ -132,6 +141,11 @@ class DotWorkspace(QWidget):
 
         self.active_path = path
 
+        if path in self.activation_history:
+            self.activation_history.remove(path)
+
+        self.activation_history.append(path)
+
         self.stack.setCurrentWidget(editor)
 
         editor.setFocus()
@@ -154,16 +168,15 @@ class DotWorkspace(QWidget):
 
         try:
 
-            with open(
+            write_document(
                 path,
-                "w",
-                encoding="utf-8",
-                newline=""
-            ) as file:
+                editor.toPlainText(),
+                editor.file_encoding,
+                editor.file_bom,
+                editor.file_newline
+            )
 
-                file.write(editor.toPlainText())
-
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
 
             QMessageBox.warning(
                 self,
@@ -214,16 +227,15 @@ class DotWorkspace(QWidget):
 
         try:
 
-            with open(
+            write_document(
                 new_path,
-                "w",
-                encoding="utf-8",
-                newline=""
-            ) as file:
+                editor.toPlainText(),
+                editor.file_encoding,
+                editor.file_bom,
+                editor.file_newline
+            )
 
-                file.write(editor.toPlainText())
-
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
 
             QMessageBox.warning(
                 self,
@@ -237,6 +249,11 @@ class DotWorkspace(QWidget):
             self.documents.pop(old_path)
             self.documents[new_path] = editor
             self.active_path = new_path
+
+            self.activation_history = [
+                new_path if path == old_path else path
+                for path in self.activation_history
+            ]
 
         editor.set_language(new_path)
 
@@ -274,7 +291,7 @@ class DotWorkspace(QWidget):
 
             Path(path).touch(exist_ok=False)
 
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
 
             QMessageBox.warning(
                 self,
@@ -321,6 +338,9 @@ class DotWorkspace(QWidget):
 
         del self.documents[path]
 
+        if path in self.activation_history:
+            self.activation_history.remove(path)
+
         editor.deleteLater()
 
         if was_active:
@@ -328,7 +348,12 @@ class DotWorkspace(QWidget):
             if self.documents:
 
                 next_path = next(
-                    reversed(self.documents)
+                    (
+                        candidate
+                        for candidate in reversed(self.activation_history)
+                        if candidate in self.documents
+                    ),
+                    next(reversed(self.documents))
                 )
 
                 self.activate_file(next_path)

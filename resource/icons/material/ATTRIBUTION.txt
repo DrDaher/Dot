@@ -1,0 +1,8 @@
+Material Icon Theme
+Copyright (c) 2025 Material Extensions
+Licensed under MIT. See LICENSE.
+https://github.com/material-extensions/vscode-material-icon-theme
+Source revision: 095723f6404d20493da5665c37312c60fdd52b60
+
+Folder icons adapted from upstream Material geometry.
+Modified colour: #90A4AE.

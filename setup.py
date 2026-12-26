@@ -6,15 +6,19 @@ APP = ["main.py"]
 OPTIONS = {
     "argv_emulation": False,
     "iconfile": "resource/dot.icns",
-    "resources": ["resource/dot_master.png", "resource/dot_document_v3.icns"],
+    "resources": [
+        "resource/dot_master.png",
+        "resource/dot_document_v3.icns",
+        "resource/icons/material"
+    ],
     "packages": ["PySide6", "shiboken6", "pygments"],
     "excludes": ["tkinter", "_tkinter"],
     "plist": {
         "CFBundleName": "Dot",
         "CFBundleDisplayName": ".dot",
         "CFBundleIdentifier": "com.drdaher.dot",
-        "CFBundleShortVersionString": "0.1.0",
-        "CFBundleVersion": "0.1.0",
+        "CFBundleShortVersionString": "0.2.0",
+        "CFBundleVersion": "0.2.0",
         "NSHighResolutionCapable": True,
         "CFBundleDocumentTypes": [
             {
@@ -60,7 +64,7 @@ OPTIONS = {
 
 setup(
     name="Dot",
-    version="0.1.0",
+    version="0.2.0",
     app=APP,
     options={"py2app": OPTIONS}
 )

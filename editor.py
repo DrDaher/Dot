@@ -2,7 +2,6 @@ from PySide6.QtWidgets import QPlainTextEdit, QWidget, QTextEdit, QApplication
 from PySide6.QtGui import QFont, QPainter, QPalette, QTextFormat, QTextCursor, QColor, QPen
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, QVariantAnimation, QEasingCurve
 from highlighter import DotHighlighter
-from search_scrollbar import SearchScrollBar
 from theme import INDENT_GUIDE_COLOR, INI_INDENT_SIZE
 from theme import EDITOR_BACKGROUND, EDITOR_FOREGROUND, GUTTER_BACKGROUND, GUTTER_FOREGROUND, GUTTER_ACTIVE, CURRENT_LINE, SELECTION_BACKGROUND, CARET_COLOR, BRACKET_MATCH
 from PySide6.QtGui import QFont, QPainter, QPalette, QTextFormat, QTextCursor, QColor, QPen, QTextOption
@@ -85,11 +84,12 @@ class DotEditor(QPlainTextEdit):
         # Search highlighting
 
         self.search_selections = []
+        self.search_outline_ranges = []
 
-        # Search scrollbar
+        # Search gutter indicators
 
-        self.search_scrollbar = SearchScrollBar(self)
-        self.setVerticalScrollBar(self.search_scrollbar)
+        self.search_match_lines = set()
+        self.search_active_lines = set()
 
         # Line numbers
 
@@ -114,10 +114,76 @@ class DotEditor(QPlainTextEdit):
     # SEARCH HIGHLIGHTING
     # ==========================================
 
+    def reveal_search_match(self, start, end):
+        self.reset_caret()
+
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(start)
+
+        block = cursor.block()
+        scrollbar = self.verticalScrollBar()
+
+        line_height = max(1, self.fontMetrics().lineSpacing())
+        visible_lines = max(1, self.viewport().height() // line_height)
+
+        scrollbar.setValue(
+            max(0, block.blockNumber() - visible_lines // 2)
+        )
+
+        first_rect = self.cursorRect(cursor)
+
+        cursor.setPosition(end)
+        last_rect = self.cursorRect(cursor)
+
+        horizontal = self.horizontalScrollBar()
+        viewport_width = self.viewport().width()
+
+        if first_rect.left() < 0:
+            horizontal.setValue(
+                horizontal.value() + first_rect.left() - 20
+            )
+
+        elif last_rect.right() > viewport_width:
+            horizontal.setValue(
+                horizontal.value()
+                + last_rect.right()
+                - viewport_width + 20
+            )
+
+        self.reset_caret()
+        self.viewport().update()
+
     def set_search_selections(self, selections, positions=None, active_index=-1):
+
         self.search_selections = selections
-        self.search_scrollbar.set_matches(positions if positions is not None else [], active_index)
         self.highlight_current_line()
+
+    def set_search_gutter(self, ranges, active_index=-1):
+
+        self.search_match_lines.clear()
+        self.search_active_lines.clear()
+
+        document = self.document()
+
+        for index, (start, end) in enumerate(ranges):
+
+            first = document.findBlock(start)
+            last = document.findBlock(max(start, end - 1))
+
+            if not first.isValid() or not last.isValid():
+                continue
+
+            lines = range(
+                first.blockNumber(),
+                last.blockNumber() + 1
+            )
+
+            self.search_match_lines.update(lines)
+
+            if index == active_index:
+                self.search_active_lines.update(lines)
+
+        self.line_number_area.update()
 
     # ==========================================
     # LANGUAGE DETECTION
@@ -126,6 +192,24 @@ class DotEditor(QPlainTextEdit):
         # ==========================================
     # LANGUAGE AND INDENTATION DETECTION
     # ==========================================
+
+    def editing_mode(self):
+        language = self.highlighter.language
+
+        if language in (
+            "Plain Text", "Text", "Markdown",
+            "reStructuredText", "Text only"
+        ):
+            return "plain"
+
+        if language in (
+            "INI", "TOML", "YAML",
+            "Configuration File", "Properties",
+            "ApacheConf", "Nginx configuration file"
+        ):
+            return "configuration"
+
+        return "code"
 
     def set_language(self, filename):
 
@@ -166,10 +250,31 @@ class DotEditor(QPlainTextEdit):
     def update_line_number_width(self, *_):
         width = self.line_number_width()
 
-        self.setViewportMargins(width, 0, 0, 0)
+        inset = getattr(self, "search_inset", 0)
+
+        self.setViewportMargins(width, inset, 0, 0)
 
         rect = self.contentsRect()
-        self.line_number_area.setGeometry(QRect(rect.left(), rect.top(), width, rect.height()))
+        self.line_number_area.setGeometry(
+            QRect(
+                rect.left(),
+                rect.top() + inset,
+                width,
+                self.viewport().height()
+            )
+        )
+
+    def set_search_inset(self, height):
+        if getattr(self, "search_inset", 0) == height:
+            return
+
+        self.search_inset = height
+        self.update_line_number_width()
+        self.line_number_area.update()
+        self.viewport().update()
+
+        if hasattr(self, "animation"):
+            self.reset_caret()
 
     def update_line_number_area(self, rect, dy):
 
@@ -212,11 +317,22 @@ class DotEditor(QPlainTextEdit):
 
                 if block.isVisible() and bottom >= event.rect().top():
 
-                    if number == current_line:
+                    font = QFont(self.font())
+
+                    if number in self.search_active_lines:
+                        painter.setPen(QColor("#E5C76B"))
+                        font.setBold(True)
+
+                    elif number in self.search_match_lines:
+                        painter.setPen(QColor("#FFFFFF"))
+
+                    elif number == current_line:
                         painter.setPen(QColor(GUTTER_ACTIVE))
 
                     else:
                         painter.setPen(QColor(GUTTER_FOREGROUND))
+
+                    painter.setFont(font)
 
                     painter.drawText(0, top, self.line_number_area.width() - 10, self.fontMetrics().height(), Qt.AlignmentFlag.AlignRight, str(number + 1))
 
@@ -235,7 +351,8 @@ class DotEditor(QPlainTextEdit):
     def animate_caret(self):
 
         if (
-            self.textCursor().hasSelection()
+            not getattr(self, "_typing_animation", False)
+            or self.textCursor().hasSelection()
             or QApplication.mouseButtons() & Qt.MouseButton.LeftButton
         ):
             self.reset_caret()
@@ -293,6 +410,81 @@ class DotEditor(QPlainTextEdit):
 
             block = block.next()
 
+    def set_search_outlines(self, ranges):
+        self.search_outline_ranges = list(ranges)
+        self.viewport().update()
+
+    def paint_search_outlines(self, painter):
+        from bisect import bisect_left
+
+        ranges = self.search_outline_ranges
+
+        if not ranges:
+            return
+
+        block = self.firstVisibleBlock()
+
+        if not block.isValid():
+            return
+
+        first_position = block.position()
+        last_position = first_position
+        viewport_height = self.viewport().height()
+
+        while block.isValid():
+            geometry = self.blockBoundingGeometry(block)
+            geometry = geometry.translated(self.contentOffset())
+
+            if geometry.top() >= viewport_height:
+                break
+
+            last_position = block.position() + block.length()
+            block = block.next()
+
+        index = bisect_left(ranges, (first_position, -1))
+
+        painter.save()
+        painter.setPen(QPen(QColor("#DDDDDD"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        first = QTextCursor(self.document())
+        last = QTextCursor(self.document())
+
+        while index < len(ranges):
+            start, end = ranges[index]
+            index += 1
+
+            if start >= last_position:
+                break
+
+            first.setPosition(start)
+            last.setPosition(end)
+
+            if first.blockNumber() != last.blockNumber():
+                continue
+
+            first_rect = self.cursorRect(first)
+            last_rect = self.cursorRect(last)
+
+            if first_rect.bottom() < 0:
+                continue
+
+            if first_rect.top() > viewport_height:
+                continue
+
+            rect = QRectF(
+                first_rect.x(),
+                first_rect.y(),
+                last_rect.x() - first_rect.x(),
+                first_rect.height()
+            )
+
+            painter.drawRect(
+                rect.adjusted(0.5, 0.5, -0.5, -0.5)
+            )
+
+        painter.restore()
+
     def paintEvent(self, event):
         super().paintEvent(event)
 
@@ -303,6 +495,7 @@ class DotEditor(QPlainTextEdit):
 
         try:
             self.paint_indent_guides(painter)
+            self.paint_search_outlines(painter)
 
             if self.hasFocus() and not self.isReadOnly():
                 painter.fillRect(self.caret_rect, QColor(CARET_COLOR))
@@ -343,6 +536,10 @@ class DotEditor(QPlainTextEdit):
     # ==========================================
 
     def matching_brackets(self):
+
+        if self.editing_mode() == "plain":
+            return []
+
         document = self.document()
         position = self.textCursor().position()
 
@@ -498,7 +695,68 @@ class DotEditor(QPlainTextEdit):
     # KEYBOARD HANDLING
     # ==========================================
 
+    def mousePressEvent(self, event):
+        self.reset_caret()
+        super().mousePressEvent(event)
+        self.reset_caret()
+
+    def mouseDoubleClickEvent(self, event):
+        self.reset_caret()
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+
+        cursor = self.cursorForPosition(
+            event.position().toPoint()
+        )
+
+        block = cursor.block()
+
+        start = block.position()
+        end = start + block.length() - 1
+
+        cursor.setPosition(start)
+        cursor.setPosition(
+            end,
+            QTextCursor.MoveMode.KeepAnchor
+        )
+
+        self.setTextCursor(cursor)
+        self.reset_caret()
+
+        event.accept()
+
     def keyPressEvent(self, event):
+        modifiers = event.modifiers()
+
+        blocked = (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.MetaModifier
+            | Qt.KeyboardModifier.AltModifier
+        )
+
+        text = event.text()
+
+        self._typing_animation = bool(
+            text
+            and text.isprintable()
+            and not (modifiers & blocked)
+            and not self.textCursor().hasSelection()
+        )
+
+        if not self._typing_animation:
+            self.reset_caret()
+
+        try:
+            self._handle_key_press(event)
+        finally:
+            if not self._typing_animation:
+                self.reset_caret()
+
+            self._typing_animation = False
+
+    def _handle_key_press(self, event):
 
         if self.isReadOnly():
             super().keyPressEvent(event)
@@ -552,6 +810,10 @@ class DotEditor(QPlainTextEdit):
 
             return
 
+        if self.editing_mode() == "plain":
+            super().keyPressEvent(event)
+            return
+
         # Automatic indentation
 
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and modifiers in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier):
@@ -572,7 +834,7 @@ class DotEditor(QPlainTextEdit):
 
             cursor.beginEditBlock()
 
-            if not cursor.hasSelection() and stripped and after and stripped[-1] in ("{", "[", "(") and after[0] == self.pairs[stripped[-1]]:
+            if self.editing_mode() == "code" and not cursor.hasSelection() and stripped and after and stripped[-1] in ("{", "[", "(") and after[0] == self.pairs[stripped[-1]]:
 
                 cursor.insertText("\n" + indentation + extra_indent + "\n" + indentation)
 
@@ -599,7 +861,7 @@ class DotEditor(QPlainTextEdit):
 
             # Remove paired characters
 
-            if before and after and before[-1] in self.pairs and self.pairs[before[-1]] == after[0]:
+            if self.editing_mode() == "code" and before and after and before[-1] in self.pairs and self.pairs[before[-1]] == after[0]:
 
                 cursor.beginEditBlock()
                 cursor.deleteChar()
@@ -633,6 +895,10 @@ class DotEditor(QPlainTextEdit):
 
                     return
 
+        if self.editing_mode() != "code":
+            super().keyPressEvent(event)
+            return
+
         # Automatic bracket and quotation pairing
 
         if text and not modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
@@ -641,6 +907,15 @@ class DotEditor(QPlainTextEdit):
             column = cursor.positionInBlock()
 
             next_character = line[column:column + 1]
+
+            if (
+                text == "'"
+                and not cursor.hasSelection()
+                and column > 0
+                and line[column - 1:column].isalnum()
+            ):
+                super().keyPressEvent(event)
+                return
 
             # Skip existing closing character
 

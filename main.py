@@ -1,4 +1,6 @@
+from file_encoding import encoding_name
 import sys
+import subprocess
 from theme import SPLITTER_STYLE
 from pathlib import Path
 
@@ -8,7 +10,8 @@ from PySide6.QtWidgets import (
     QSplitter,
     QFileDialog,
     QLabel,
-    QMessageBox
+    QMessageBox,
+    QInputDialog
 )
 
 from PySide6.QtGui import QAction, QKeySequence, QPixmap
@@ -158,6 +161,30 @@ class DotWindow(QMainWindow):
 
         self.sidebar.folder_requested.connect(
             self.open_folder
+        )
+
+        self.sidebar.create_project_requested.connect(
+            self.create_project
+        )
+
+        self.sidebar.new_project_file_requested.connect(
+            self.create_project_file
+        )
+
+        self.sidebar.new_project_folder_requested.connect(
+            self.create_project_folder
+        )
+
+        self.sidebar.reveal_project_requested.connect(
+            self.reveal_project_item
+        )
+
+        self.sidebar.close_project_requested.connect(
+            self.close_project
+        )
+
+        self.sidebar.hide_project_requested.connect(
+            lambda: self.project_panel_action.setChecked(False)
         )
 
         self.workspace.documents_changed.connect(
@@ -378,6 +405,25 @@ class DotWindow(QMainWindow):
         self.sidebar_action.setCheckable(True)
         self.sidebar_action.setChecked(True)
 
+        self.project_panel_action = QAction(
+            "Show Project Panel", self
+        )
+
+        self.project_panel_action.setCheckable(True)
+
+        project_visible = self.settings.value(
+            "show_project_panel", True, type=bool
+        )
+
+        self.project_panel_action.setChecked(project_visible)
+        view_menu.addAction(self.project_panel_action)
+
+        self.project_panel_action.toggled.connect(
+            self.set_project_panel_visible
+        )
+
+        self.set_project_panel_visible(project_visible)
+
         # Help
 
         help_menu = menu_bar.addMenu("Help")
@@ -401,6 +447,16 @@ class DotWindow(QMainWindow):
         preferences_action.setMenuRole(
             QAction.MenuRole.PreferencesRole
         )
+
+    def set_project_panel_visible(self, visible):
+
+        self.sidebar.project_panel.setVisible(visible)
+
+        self.settings.setValue(
+            "show_project_panel", visible
+        )
+
+        self.settings.sync()
 
     def show_preferences(self):
 
@@ -466,12 +522,99 @@ class DotWindow(QMainWindow):
 
         self.settings.sync()
 
+    def create_project_item(self, directory, is_folder):
+
+        title = "New Folder" if is_folder else "New File"
+
+        name, accepted = QInputDialog.getText(
+            self,
+            title,
+            "Name:"
+        )
+
+        if not accepted:
+            return
+
+        name = name.strip()
+
+        if not name or name in (".", "..") or "/" in name:
+            QMessageBox.warning(
+                self, title, "Please enter a valid name."
+            )
+            return
+
+        path = Path(directory) / name
+
+        try:
+            if is_folder:
+                path.mkdir(exist_ok=False)
+            else:
+                path.touch(exist_ok=False)
+
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, title, str(error))
+            return
+
+        if not is_folder:
+            self.workspace.open_file(str(path))
+
+    def create_project_file(self, directory):
+
+        self.create_project_item(directory, False)
+
+    def create_project_folder(self, directory):
+
+        self.create_project_item(directory, True)
+
+    def reveal_project_item(self, path):
+
+        try:
+            subprocess.Popen(["open", "-R", path])
+        except OSError as error:
+            QMessageBox.warning(
+                self, "Reveal in Finder", str(error)
+            )
+
+    def close_project(self):
+
+        self.project_path = None
+        self.sidebar.clear_project()
+        self.update_title()
+
+    def create_project(self):
+
+        folder, _ = QFileDialog.getSaveFileName(
+            self,
+            "Create Project Folder",
+            str(Path.home() / "Untitled Project")
+        )
+
+        if not folder:
+            return
+
+        path = Path(folder)
+
+        try:
+            path.mkdir(parents=True, exist_ok=False)
+
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                "Cannot Create Project",
+                str(error)
+            )
+            return
+
+        self.project_path = str(path.resolve())
+        self.sidebar.set_project(self.project_path)
+        self.update_title()
+
     def open_folder(self):
 
         folder = QFileDialog.getExistingDirectory(
             self,
             "Open Project Folder",
-            self.project_path or str(Path.home())
+            str(Path.home())
         )
 
         if not folder:
@@ -584,11 +727,19 @@ class DotWindow(QMainWindow):
         editor = self.workspace.current_editor()
 
         if editor is None:
+            self.encoding_label.setText("")
             self.indent_label.setText("")
             self.language_label.setText("No File")
             self.position_label.setText("")
 
             return
+
+        self.encoding_label.setText(
+            encoding_name(
+                editor.file_encoding,
+                editor.file_bom
+            )
+        )
 
         cursor = editor.textCursor()
 
@@ -652,7 +803,7 @@ class DotWindow(QMainWindow):
 
         dialog.setText(
             "<h2>.dot</h2>"
-            "<p>Version 0.1.0</p>"
+            "<p>Version 0.2.0</p>"
         )
 
         dialog.setInformativeText(
@@ -679,7 +830,7 @@ if __name__ == "__main__":
     app = DotApplication(sys.argv)
 
     app.setApplicationName(".dot")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion("0.2.0")
 
     window = DotWindow()
     window.show()

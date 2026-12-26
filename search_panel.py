@@ -1,127 +1,444 @@
 import re
-from sidebar import DiamondDivider
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextEdit
-from PySide6.QtGui import QTextCursor, QColor, QShortcut, QKeySequence
-from PySide6.QtCore import Qt, QTimer
 
-from search import SearchEngine
-from theme import SEARCH_STYLE, SEARCH_MATCH, SEARCH_MATCH_FOREGROUND, SEARCH_ACTIVE_MATCH, SEARCH_ACTIVE_FOREGROUND
+from PySide6.QtCore import Qt, QEvent, QPointF
+from PySide6.QtGui import QAction, QIcon, QPixmap, QPainter, QPen, QColor, QTextCursor, QShortcut, QKeySequence
+from PySide6.QtWidgets import (
+    QWidget, QGridLayout, QHBoxLayout, QLineEdit,
+    QPushButton, QCheckBox, QLabel, QStyle, QTextEdit, QSizePolicy
+)
+
+
+class CircularButton(QPushButton):
+
+    def __init__(self, symbol, parent=None):
+        super().__init__(parent)
+
+        self.symbol = symbol
+        self.setFixedSize(18, 18)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        center = QPointF(
+            self.width() / 2,
+            self.height() / 2
+        )
+
+        if not self.isEnabled():
+            color = QColor("#555555")
+        elif self.isDown():
+            color = QColor("#C62828")
+        elif self.underMouse():
+            color = QColor("#FFFFFF")
+        else:
+            color = QColor("#AAAAAA")
+
+        painter.setPen(QPen(color, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(center, 7.5, 7.5)
+
+        pen = QPen(color, 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+
+        x = center.x()
+        y = center.y()
+
+        if self.symbol == "previous":
+            painter.drawLine(
+                QPointF(x + 1.5, y - 3),
+                QPointF(x - 1.5, y)
+            )
+            painter.drawLine(
+                QPointF(x - 1.5, y),
+                QPointF(x + 1.5, y + 3)
+            )
+
+        elif self.symbol == "next":
+            painter.drawLine(
+                QPointF(x - 1.5, y - 3),
+                QPointF(x + 1.5, y)
+            )
+            painter.drawLine(
+                QPointF(x + 1.5, y),
+                QPointF(x - 1.5, y + 3)
+            )
+
+        elif self.symbol == "close":
+            painter.drawLine(
+                QPointF(x - 2.5, y - 2.5),
+                QPointF(x + 2.5, y + 2.5)
+            )
+            painter.drawLine(
+                QPointF(x + 2.5, y - 2.5),
+                QPointF(x - 2.5, y + 2.5)
+            )
+
+        painter.end()
+
+
+class CircularActionButton(QPushButton):
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self.setFixedHeight(24)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        if not self.isEnabled():
+            color = QColor("#555555")
+        elif self.isDown():
+            color = QColor("#C62828")
+        elif self.underMouse():
+            color = QColor("#FFFFFF")
+        else:
+            color = QColor("#AAAAAA")
+
+        center = QPointF(9, self.height() / 2)
+
+        painter.setPen(QPen(color, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(center, 6.5, 6.5)
+
+        painter.setFont(self.font())
+        painter.drawText(
+            22, 0, self.width() - 22, self.height(),
+            Qt.AlignmentFlag.AlignVCenter
+            | Qt.AlignmentFlag.AlignLeft,
+            self.text()
+        )
+
+        painter.end()
 
 
 class SearchPanel(QWidget):
 
     def __init__(self, workspace):
-
         super().__init__(workspace)
 
         self.workspace = workspace
-        self.editor = None
-        self.matches = []
         self.match_ranges = []
         self.active_index = -1
-        self.replacing = False
+        self.editor = None
 
-        self.setObjectName("searchPanel")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(SEARCH_STYLE)
+        self.setObjectName("floatingSearch")
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground, True
+        )
 
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(6, 5, 6, 0)
-        outer_layout.setSpacing(3)
-        self.container = QWidget()
-        self.container.setObjectName("searchContainer")
-        self.container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        layout = QVBoxLayout(self.container)
-        layout.setContentsMargins(8, 5, 8, 5)
-        layout.setSpacing(3)
-        outer_layout.addWidget(self.container)
-        self.divider = DiamondDivider()
-        outer_layout.addWidget(self.divider)
+        self.setStyleSheet("""
+            QWidget#floatingSearch {
+                background: #1E1E1E;
+                border: none;
+                border-bottom: 1px solid #383838;
+            }
 
-        # ==========================================
-        # FIND ROW
-        # ==========================================
+            QLineEdit {
+                background: #181818;
+                color: #DDDDDD;
+                border: 1px solid #383838;
+                border-radius: 12px;
+                padding: 3px 10px;
+                font-size: 12px;
+            }
 
-        find_layout = QHBoxLayout()
-        find_layout.setSpacing(5)
+            QLineEdit:focus {
+                border: 1px solid #666666;
+            }
 
-        find_label = QLabel("Find:")
-        find_label.setFixedWidth(65)
+            QPushButton {
+                background: #303030;
+                color: #DDDDDD;
+                border: none;
+                border-radius: 5px;
+                padding: 0px 10px;
+                font-size: 12px;
+            }
+
+            QPushButton:hover {
+                background: #424242;
+            }
+
+            QCheckBox {
+                color: #DDDDDD;
+                font-size: 12px;
+                spacing: 5px;
+            }
+        """)
+
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(8, 4, 14, 4)
+        self.grid.setHorizontalSpacing(5)
+        self.grid.setVerticalSpacing(3)
+        self.grid.setColumnStretch(0, 1)
 
         self.find_input = QLineEdit()
-        self.find_input.setPlaceholderText("Find in document")
+        self.find_input.setPlaceholderText("Search")
+        self.find_input.setClearButtonEnabled(True)
+        self.find_input.setFixedHeight(24)
 
-        self.case_button = self.create_button("Aa", "Match Case", True)
-        self.word_button = self.create_button("Ab", "Match Whole Word", True)
-        self.regex_button = self.create_button(".*", "Regular Expression", True)
+        pixmap = QPixmap(32, 32)
+        pixmap.setDevicePixelRatio(2)
+        pixmap.fill(Qt.GlobalColor.transparent)
 
-        self.counter = QLabel("0 matches")
-        self.counter.setMinimumWidth(100)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#999999"), 1.3))
+        painter.drawEllipse(2, 2, 9, 9)
+        painter.drawLine(10, 10, 14, 14)
+        painter.end()
+
+        icon = QIcon(pixmap)
+
+        self.search_icon = QAction(icon, "", self.find_input)
+        self.find_input.addAction(
+            self.search_icon,
+            QLineEdit.ActionPosition.LeadingPosition
+        )
+
+        self.counter = QLabel("", self.find_input)
         self.counter.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.counter.setStyleSheet(
+            "color: #999999; background: transparent;"
+            "font-size: 11px; border: none;"
+        )
+        self.counter.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        self.search_options = QWidget(self.find_input)
 
-        self.previous_button = self.create_button("←", "Previous Match")
-        self.next_button = self.create_button("→", "Next Match")
-        self.close_button = self.create_button("×", "Close Search")
+        options_layout = QHBoxLayout(self.search_options)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.setSpacing(3)
 
-        find_layout.addWidget(find_label)
-        find_layout.addWidget(self.find_input, 1)
-        find_layout.addWidget(self.case_button)
-        find_layout.addWidget(self.word_button)
-        find_layout.addWidget(self.regex_button)
-        find_layout.addWidget(self.counter)
-        find_layout.addWidget(self.previous_button)
-        find_layout.addWidget(self.next_button)
-        find_layout.addWidget(self.close_button)
+        self.case_button = QPushButton("Aa")
+        self.word_button = QPushButton("Ab")
+        self.regex_button = QPushButton(".*")
 
-        layout.addLayout(find_layout)
+        self.case_button.setToolTip("Match Case")
+        self.word_button.setToolTip("Match Whole Word")
+        self.regex_button.setToolTip("Use Regular Expression")
 
-        # ==========================================
-        # REPLACE ROW
-        # ==========================================
+        option_style = '''
+            QPushButton {
+                background: transparent;
+                border: none;
+                color: #888888;
+                padding: 0;
+                font-size: 11px;
+            }
 
-        self.replace_row = QWidget()
+            QPushButton:hover {
+                color: #DDDDDD;
+            }
 
-        replace_layout = QHBoxLayout(self.replace_row)
+            QPushButton:checked {
+                color: #C62828;
+            }
+        '''
+
+        for button in (
+            self.case_button,
+            self.word_button,
+            self.regex_button
+        ):
+            button.setCheckable(True)
+            button.setFixedSize(22, 20)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setStyleSheet(option_style)
+            options_layout.addWidget(button)
+
+        self.search_options.setFixedSize(72, 20)
+        self.find_input.setTextMargins(0, 0, 148, 0)
+
+
+        self.previous_button = CircularButton("previous")
+        self.next_button = CircularButton("next")
+        self.done_button = CircularButton("close")
+        self.replace_checkbox = QCheckBox("Replace")
+        self.replace_checkbox.setStyleSheet("""
+            QCheckBox {
+                spacing: 5px;
+                color: #DDDDDD;
+                font-size: 12px;
+            }
+
+            QCheckBox::indicator {
+                width: 13px;
+                height: 13px;
+                border-radius: 7px;
+                border: 1px solid #AAAAAA;
+                background: #1E1E1E;
+            }
+
+            QCheckBox::indicator:checked {
+                border: 1px solid #DDDDDD;
+                background: qradialgradient(
+                    cx: 0.5, cy: 0.5, radius: 0.5,
+                    fx: 0.5, fy: 0.5,
+                    stop: 0 #FF5555,
+                    stop: 0.45 #C62828,
+                    stop: 0.52 #C62828,
+                    stop: 0.58 #1E1E1E,
+                    stop: 1 #1E1E1E
+                );
+            }
+        """)
+
+        self.previous_button.setToolTip("Previous match")
+        self.next_button.setToolTip("Next match")
+        self.done_button.setToolTip("Close search")
+
+        navigation = QWidget()
+        navigation_layout = QHBoxLayout(navigation)
+        navigation_layout.setContentsMargins(0, 0, 0, 0)
+        navigation_layout.setSpacing(5)
+
+        navigation_layout.addWidget(self.previous_button)
+        navigation_layout.addWidget(self.next_button)
+        navigation_layout.addWidget(self.done_button)
+
+
+        self.search_controls = QWidget()
+        self.search_controls.setFixedWidth(180)
+        self.search_controls.setFixedHeight(24)
+
+        controls_layout = QHBoxLayout(self.search_controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.setSpacing(9)
+
+        controls_layout.addWidget(navigation)
+        controls_layout.addWidget(
+            self.replace_checkbox,
+            0,
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        controls_layout.addStretch()
+
+        self.grid.addWidget(self.find_input, 0, 0)
+        self.grid.addWidget(self.search_controls, 0, 1)
+
+        self.replace_input = QLineEdit()
+        self.replace_input.setPlaceholderText("Replace with")
+        self.replace_input.setClearButtonEnabled(True)
+        self.replace_input.setFixedHeight(24)
+
+        clear_pixmap = QPixmap(36, 36)
+        clear_pixmap.setDevicePixelRatio(2)
+        clear_pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(clear_pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        painter.setPen(QPen(QColor("#AAAAAA"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QPointF(9, 9), 7, 7)
+
+        pen = QPen(QColor("#DDDDDD"), 1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+
+        painter.drawLine(QPointF(6.5, 6.5), QPointF(11.5, 11.5))
+        painter.drawLine(QPointF(11.5, 6.5), QPointF(6.5, 11.5))
+        painter.end()
+
+        clear_icon = QIcon(clear_pixmap)
+
+        for field in (self.find_input, self.replace_input):
+            for action in field.findChildren(QAction):
+                if action.objectName() == "_q_qlineeditclearaction":
+                    action.setIcon(clear_icon)
+
+
+        self.replace_button = CircularActionButton("Replace")
+        self.replace_all_button = CircularActionButton("Replace All")
+
+        action_style = '''
+            QPushButton {
+                background: transparent;
+                border: none;
+                color: #DDDDDD;
+                padding: 0 3px;
+                font-size: 12px;
+            }
+
+            QPushButton:hover {
+                color: #FFFFFF;
+            }
+
+            QPushButton:pressed {
+                color: #C62828;
+            }
+
+            QPushButton:disabled {
+                color: #666666;
+            }
+        '''
+
+        self.replace_button.setMinimumWidth(78)
+        self.replace_all_button.setMinimumWidth(96)
+
+        for button in (
+            self.replace_button,
+            self.replace_all_button
+        ):
+            button.setFixedHeight(24)
+            button.setStyleSheet(action_style)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setEnabled(False)
+
+        self.replace_controls = QWidget()
+        self.replace_controls.setFixedWidth(180)
+        self.replace_controls.setFixedHeight(24)
+
+        replace_layout = QHBoxLayout(self.replace_controls)
         replace_layout.setContentsMargins(0, 0, 0, 0)
         replace_layout.setSpacing(5)
 
-        replace_label = QLabel("Replace:")
-        replace_label.setFixedWidth(65)
+        replace_layout.addWidget(
+            self.replace_button,
+            0,
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        replace_layout.addWidget(
+            self.replace_all_button,
+            0,
+            Qt.AlignmentFlag.AlignVCenter
+        )
 
-        self.replace_input = QLineEdit()
-        self.replace_input.setPlaceholderText("Replacement text")
+        self.grid.addWidget(self.replace_input, 1, 0)
+        self.grid.addWidget(self.replace_controls, 1, 1)
 
-        self.replace_button = self.create_button("Replace", "Replace Current Match")
-        self.replace_all_button = self.create_button("Replace All", "Replace All Matches")
+        self.replace_widgets = (
+            self.replace_input,
+            self.replace_controls
+        )
 
-        replace_layout.addWidget(replace_label)
-        replace_layout.addWidget(self.replace_input, 1)
-        replace_layout.addWidget(self.replace_button)
-        replace_layout.addWidget(self.replace_all_button)
+        for widget in self.replace_widgets:
+            widget.hide()
 
-        layout.addWidget(self.replace_row)
+        self.replace_checkbox.toggled.connect(
+            self.toggle_replace_row
+        )
 
-        # ==========================================
-        # SIGNALS
-        # ==========================================
+        self.done_button.clicked.connect(
+            self.close_panel
+        )
 
-        self.find_input.textChanged.connect(self.refresh_search)
-        self.find_input.returnPressed.connect(self.find_next)
-
-        self.case_button.toggled.connect(self.refresh_search)
-        self.word_button.toggled.connect(self.refresh_search)
-        self.regex_button.toggled.connect(self.refresh_search)
+        self.replace_button.clicked.connect(self.replace_current)
+        self.replace_all_button.clicked.connect(self.replace_all)
 
         self.previous_button.clicked.connect(self.find_previous)
         self.next_button.clicked.connect(self.find_next)
 
-        self.close_button.clicked.connect(self.close_panel)
-
-        self.replace_button.clicked.connect(self.replace_current)
-        self.replace_all_button.clicked.connect(self.replace_all)
-        self.replace_input.returnPressed.connect(self.replace_current)
-
-        self.workspace.active_document_changed.connect(self.document_changed)
+        self.find_input.returnPressed.connect(self.find_next)
 
         self.previous_shortcut = QShortcut(
             QKeySequence("Shift+Return"), self.find_input
@@ -129,344 +446,407 @@ class SearchPanel(QWidget):
         self.previous_shortcut.setContext(
             Qt.ShortcutContext.WidgetShortcut
         )
-        self.previous_shortcut.activated.connect(self.find_previous)
+        self.previous_shortcut.activated.connect(
+            self.find_previous
+        )
 
-        self.escape_shortcut = QShortcut(QKeySequence("Esc"), self)
-        self.escape_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self.escape_shortcut.activated.connect(self.close_panel)
+        for button in (
+            self.case_button,
+            self.word_button,
+            self.regex_button
+        ):
+            button.toggled.connect(self.refresh_matches)
 
-        self.search_timer = QTimer(self)
-        self.search_timer.setSingleShot(True)
-        self.search_timer.setInterval(120)
-        self.search_timer.timeout.connect(self.refresh_search)
+        self.find_input.textChanged.connect(self.refresh_matches)
+        self.workspace.active_document_changed.connect(
+            self.document_changed
+        )
 
-        self.replace_row.show()
+        self.previous_button.setEnabled(False)
+        self.next_button.setEnabled(False)
+
         self.hide()
-
-    # ==========================================
-    # BUTTON FACTORY
-    # ==========================================
-
-    def create_button(self, text, tooltip, checkable=False):
-
-        button = QPushButton(text)
-        button.setToolTip(tooltip)
-        button.setCheckable(checkable)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-
-        return button
-
-    # ==========================================
-    # PANEL OPERATIONS
-    # ==========================================
-
-    def open_panel(self, replace=False):
-
-        editor = self.workspace.current_editor()
-
-        if editor is None:
-            return
-
-        selected = editor.textCursor().selectedText()
-
-        self.show()
-        self.document_changed()
-
-        if selected and "\u2029" not in selected:
-            self.find_input.setText(selected)
-
-        self.refresh_search()
-
-        self.find_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
-        self.find_input.selectAll()
-
-    def close_panel(self):
-
-        self.search_timer.stop()
-        self.hide()
-
-        self.matches = []
-        self.match_ranges = []
-        self.active_index = -1
-
-        self.update_buttons()
-
-        if self.editor is not None:
-            self.editor.set_search_selections([])
-            self.editor.setFocus()
 
     def document_changed(self):
+        editor = self.workspace.current_editor()
 
-        self.search_timer.stop()
-
-        new_editor = self.workspace.current_editor()
-
-        if self.editor is not new_editor:
-
-            old_editor = self.editor
-            self.editor = None
-
-            if old_editor is not None:
-
+        if self.editor is not editor:
+            if self.editor is not None:
                 try:
-                    old_editor.textChanged.disconnect(self.schedule_search)
-                    old_editor.set_search_selections([])
-
+                    self.editor.viewport().removeEventFilter(self)
+                    self.editor.set_search_inset(0)
+                    self.editor.set_search_outlines([])
+                    self.editor.set_search_gutter([])
+                    self.editor.set_search_selections([])
+                    self.editor.textChanged.disconnect(
+                        self.refresh_matches
+                    )
                 except (RuntimeError, TypeError):
                     pass
 
-            self.editor = new_editor
+            self.editor = editor
+
+            if self.editor is None:
+                self.close_panel()
 
             if self.editor is not None:
-                self.editor.textChanged.connect(self.schedule_search)
+                self.editor.viewport().installEventFilter(self)
+                self.editor.textChanged.connect(
+                    self.refresh_matches
+                )
 
-        self.matches = []
+        if self.editor is not None:
+            self.editor.set_search_inset(
+                self.height() if self.isVisible() else 0
+            )
+
+        self.refresh_matches()
+
+    def eventFilter(self, watched, event):
+        if (
+            self.isVisible()
+            and self.editor is not None
+            and watched is self.editor.viewport()
+            and event.type() == QEvent.Type.MouseButtonPress
+        ):
+            self.deactivate_match()
+
+        return super().eventFilter(watched, event)
+
+    def deactivate_match(self):
+        if self.editor is None or self.active_index == -1:
+            return
+
+        self.active_index = -1
+
+        self.editor.set_search_selections([])
+        self.editor.set_search_outlines(self.match_ranges)
+        self.editor.set_search_gutter(self.match_ranges)
+
+        self.counter.setText(str(len(self.match_ranges)))
+
+    def refresh_matches(self, *_):
+        if getattr(self, "_replacing", False):
+            return
+
         self.match_ranges = []
         self.active_index = -1
 
-        if self.isVisible():
-            self.refresh_search()
-
-    def schedule_search(self):
-
-        if self.isVisible() and not self.replacing:
-            self.search_timer.start()
-
-    # ==========================================
-    # SEARCH ENGINE
-    # ==========================================
-
-    def refresh_search(self, *_):
-
-        self.search_timer.stop()
-
-        if not self.isVisible():
-            return
-
-        self.matches = []
-        self.match_ranges = []
-        self.active_index = -1
-
-        if self.editor is None:
-            self.counter.setText("No document")
-            self.update_buttons()
-            return
-
-        text = self.editor.toPlainText()
         query = self.find_input.text()
 
-        try:
-            pattern = SearchEngine.compile_pattern(query, self.case_button.isChecked(), self.word_button.isChecked(), self.regex_button.isChecked())
-            self.matches = SearchEngine.find_matches(text, pattern)
+        if self.isVisible() and self.editor is not None and query:
+            text = self.editor.toPlainText()
 
-        except re.error:
-            self.counter.setText("Invalid regex")
+            positions = None
+
+            if re.search(r"[\U00010000-\U0010FFFF]", text):
+                positions = [0]
+
+                for character in text:
+                    positions.append(
+                        positions[-1] + (2 if ord(character) > 0xFFFF else 1)
+                    )
+
+            pattern = (
+                query if self.regex_button.isChecked()
+                else re.escape(query)
+            )
+
+            if self.word_button.isChecked():
+                pattern = r"(?<!\w)(?:" + pattern + r")(?!\w)"
+
+            flags = (
+                0 if self.case_button.isChecked()
+                else re.IGNORECASE
+            )
+
+            self.find_input.setToolTip("")
+
+            try:
+                matches = re.finditer(pattern, text, flags)
+
+                if positions is None:
+                    self.match_ranges = [
+                        (m.start(), m.end())
+                        for m in matches
+                        if m.start() != m.end()
+                    ]
+                else:
+                    self.match_ranges = [
+                        (positions[m.start()], positions[m.end()])
+                        for m in matches
+                        if m.start() != m.end()
+                    ]
+
+            except re.error as error:
+                self.match_ranges = []
+                self.find_input.setToolTip(str(error))
+
+        if self.editor is not None:
             self.editor.set_search_selections([])
-            self.update_buttons()
+            self.editor.set_search_outlines(self.match_ranges)
+            self.editor.set_search_gutter(self.match_ranges)
+
+        count = len(self.match_ranges)
+
+        self.counter.setText(str(count) if query else "")
+        self.previous_button.setEnabled(bool(count))
+        self.next_button.setEnabled(bool(count))
+
+        editable = (
+            self.editor is not None
+            and not self.editor.isReadOnly()
+        )
+
+        self.replace_button.setEnabled(bool(count) and editable)
+        self.replace_all_button.setEnabled(bool(count) and editable)
+
+
+    def toggle_replace_row(self, checked):
+        for widget in self.replace_widgets:
+            widget.setVisible(checked)
+
+        self.reposition()
+
+        if not checked and self.isVisible():
+            self.find_input.setFocus()
+
+    def reposition(self):
+        self.grid.setRowMinimumHeight(1, 0)
+
+
+        height = 61 if self.replace_checkbox.isChecked() else 34
+
+        self.setGeometry(
+            0, 0,
+            self.workspace.width(),
+            height
+        )
+
+        if self.isVisible() and self.editor is not None:
+            self.editor.set_search_inset(height)
+
+        self.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if hasattr(self, "counter"):
+            self.search_options.move(
+                self.find_input.width() - 98,
+                (self.find_input.height() - 20) // 2
+            )
+            self.search_options.raise_()
+
+            self.counter.setGeometry(
+                self.find_input.width() - 145,
+                0, 44,
+                self.find_input.height()
+            )
+
+    def open_panel(self, replace=False):
+        if self.workspace.current_editor() is None:
             return
 
-        # Convert Python positions to Qt UTF-16 positions
+        self.replace_checkbox.setChecked(replace)
+        self.reposition()
+        self.show()
+        self.raise_()
+        self.find_input.setFocus()
+        self.find_input.selectAll()
+        self.document_changed()
 
-        position_map = [0]
+    def close_panel(self):
+        self.hide()
 
-        for character in text:
-            position_map.append(position_map[-1] + (2 if ord(character) > 0xFFFF else 1))
+        if self.editor is not None:
+            self.editor.set_search_inset(0)
 
-        self.match_ranges = [(position_map[match.start()], position_map[match.end()]) for match in self.matches]
+        if self.editor is not None:
+            self.editor.set_search_outlines([])
+            self.editor.set_search_gutter([])
+            self.editor.set_search_selections([])
 
-        if self.matches:
-            cursor_position = self.editor.textCursor().selectionStart()
-            self.active_index = next((index for index, (start, end) in enumerate(self.match_ranges) if start <= cursor_position < end or start >= cursor_position), 0)
+        editor = self.workspace.current_editor()
 
-        if self.matches:
-            self.reveal_match()
-        else:
-            self.update_highlights()
+        if editor is not None:
+            editor.setFocus()
 
-        self.update_buttons()
-
-    # ==========================================
-    # MATCH HIGHLIGHTING
-    # ==========================================
-
-    def update_highlights(self):
-
-        if self.editor is None:
-            return
-
-        selections = []
-
-        for index, (start, end) in enumerate(self.match_ranges):
-
-            selection = QTextEdit.ExtraSelection()
-
-            selection.cursor = QTextCursor(self.editor.document())
-            selection.cursor.setPosition(start)
-            selection.cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-
-            if index == self.active_index:
-                selection.format.setBackground(QColor(SEARCH_ACTIVE_MATCH))
-                selection.format.setForeground(QColor(SEARCH_ACTIVE_FOREGROUND))
-
-            else:
-                selection.format.setBackground(QColor(SEARCH_MATCH))
-                selection.format.setForeground(QColor(SEARCH_MATCH_FOREGROUND))
-
-            selections.append(selection)
-
-        positions = [start for start, end in self.match_ranges]
-
-        self.editor.set_search_selections(selections, positions, self.active_index)
-
-        if self.matches:
-            self.counter.setText(f"{self.active_index + 1} of {len(self.matches)}")
-
-        else:
-            self.counter.setText("0 matches")
-
-
-    def update_buttons(self):
-
-        available = self.editor is not None and bool(self.matches)
-
-        self.previous_button.setEnabled(available)
-        self.next_button.setEnabled(available)
-        self.replace_button.setEnabled(available)
-        self.replace_all_button.setEnabled(available)
-
-        # ==========================================
-    # MATCH NAVIGATION
-    # ==========================================
-
-    def reveal_match(self):
-
-        if self.editor is None or self.active_index < 0:
+    def update_active_match(self):
+        if self.editor is None or not self.match_ranges:
             return
 
         start, end = self.match_ranges[self.active_index]
 
         cursor = QTextCursor(self.editor.document())
         cursor.setPosition(start)
+        cursor.setPosition(
+            end, QTextCursor.MoveMode.KeepAnchor
+        )
 
-        self.editor.setTextCursor(cursor)
-        self.editor.centerCursor()
+        selection = QTextEdit.ExtraSelection()
+        selection.cursor = cursor
+        selection.format.setBackground(QColor("#E5C76B"))
+        selection.format.setForeground(QColor("#1E1E1E"))
 
-        self.update_highlights()
+        outlines = [
+            match for index, match in enumerate(self.match_ranges)
+            if index != self.active_index
+        ]
+
+        self.editor.set_search_outlines(outlines)
+
+        self.editor.set_search_gutter(
+            self.match_ranges,
+            self.active_index
+        )
+        self.editor.set_search_selections([selection])
+
+        self.counter.setText(
+            f"{self.active_index + 1}/{len(self.match_ranges)}"
+        )
+
+        self.editor.reveal_search_match(start, end)
+        self.editor.viewport().update()
 
     def find_next(self):
-
-        if not self.isVisible():
-            self.open_panel()
+        if not self.isVisible() or not self.match_ranges:
             return
 
-        if self.search_timer.isActive():
-            self.refresh_search()
+        self.active_index = (
+            self.active_index + 1
+        ) % len(self.match_ranges)
 
-        if not self.matches:
-            return
-
-        self.active_index = (self.active_index + 1) % len(self.matches)
-        self.reveal_match()
+        self.update_active_match()
 
     def find_previous(self):
-
-        if not self.isVisible():
-            self.open_panel()
+        if not self.isVisible() or not self.match_ranges:
             return
 
-        if self.search_timer.isActive():
-            self.refresh_search()
+        if self.active_index == -1:
+            self.active_index = len(self.match_ranges) - 1
+        else:
+            self.active_index = (
+                self.active_index - 1
+            ) % len(self.match_ranges)
 
-        if not self.matches:
-            return
+        self.update_active_match()
 
-        self.active_index = (self.active_index - 1) % len(self.matches)
-        self.reveal_match()
+    def replacement_text(self, start, end):
+        replacement = self.replace_input.text()
 
-    # ==========================================
-    # REPLACE CURRENT
-    # ==========================================
+        if not self.regex_button.isChecked():
+            return replacement
+
+        cursor = QTextCursor(self.editor.document())
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+
+        matched = cursor.selectedText().replace("\\u2029", "\\n")
+
+        pattern = self.find_input.text()
+
+        flags = (
+            0 if self.case_button.isChecked()
+            else re.IGNORECASE
+        )
+
+        match = re.fullmatch(pattern, matched, flags)
+
+        if match is None:
+            return replacement
+
+        return match.expand(replacement)
 
     def replace_current(self):
-
-        if not self.isVisible():
-            self.open_panel(True)
+        if (
+            not self.isVisible()
+            or self.editor is None
+            or self.editor.isReadOnly()
+            or not self.match_ranges
+        ):
             return
 
-        if self.search_timer.isActive():
-            self.refresh_search()
-
-        if self.editor is None or self.active_index < 0:
+        if self.active_index < 0:
+            self.find_next()
             return
 
-        match = self.matches[self.active_index]
+        editor = self.editor
         start, end = self.match_ranges[self.active_index]
 
         try:
-            replacement = SearchEngine.replacement_text(match, self.replace_input.text(), self.regex_button.isChecked())
-
-        except (re.error, IndexError):
-            self.counter.setText("Invalid replacement")
+            replacement = self.replacement_text(start, end)
+        except re.error as error:
+            self.replace_input.setToolTip(str(error))
             return
 
-        self.replacing = True
+        self.replace_input.setToolTip("")
 
-        cursor = QTextCursor(self.editor.document())
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+
         cursor.beginEditBlock()
+        cursor.insertText(replacement)
+        cursor.endEditBlock()
 
-        try:
-            cursor.setPosition(start)
-            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-            cursor.insertText(replacement)
+        next_position = cursor.position()
 
-            self.editor.setTextCursor(cursor)
+        self.refresh_matches()
 
-        finally:
-            cursor.endEditBlock()
-            self.replacing = False
+        if self.match_ranges:
+            self.active_index = next(
+                (
+                    index
+                    for index, (a, b) in enumerate(self.match_ranges)
+                    if a >= next_position
+                ),
+                0
+            )
 
-        self.refresh_search()
+            self.update_active_match()
 
-    # ==========================================
-    # REPLACE ALL
-    # ==========================================
+        editor.reset_caret()
 
     def replace_all(self):
-
-        if not self.isVisible():
-            self.open_panel(True)
+        if (
+            not self.isVisible()
+            or self.editor is None
+            or self.editor.isReadOnly()
+            or not self.match_ranges
+        ):
             return
 
-        if self.search_timer.isActive():
-            self.refresh_search()
-
-        if self.editor is None or not self.matches:
-            return
+        editor = self.editor
 
         try:
-            replacements = [SearchEngine.replacement_text(match, self.replace_input.text(), self.regex_button.isChecked()) for match in self.matches]
-
-        except (re.error, IndexError):
-            self.counter.setText("Invalid replacement")
+            replacements = [
+                (start, end, self.replacement_text(start, end))
+                for start, end in self.match_ranges
+            ]
+        except re.error as error:
+            self.replace_input.setToolTip(str(error))
             return
 
-        count = len(replacements)
+        self.replace_input.setToolTip("")
 
-        self.replacing = True
+        cursor = QTextCursor(editor.document())
 
-        cursor = QTextCursor(self.editor.document())
+        self._replacing = True
         cursor.beginEditBlock()
 
         try:
-            for (start, end), replacement in reversed(list(zip(self.match_ranges, replacements))):
+            for start, end, replacement in reversed(replacements):
                 cursor.setPosition(start)
-                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                cursor.setPosition(
+                    end, QTextCursor.MoveMode.KeepAnchor
+                )
                 cursor.insertText(replacement)
-
         finally:
-            cursor.endEditBlock()
-            self.replacing = False
+            try:
+                cursor.endEditBlock()
+            finally:
+                self._replacing = False
 
-        self.refresh_search()
-        self.counter.setText(f"{count} replaced")
+        self.refresh_matches()
+        editor.reset_caret()

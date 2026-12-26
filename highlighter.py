@@ -225,7 +225,21 @@ class DotHighlighter(QSyntaxHighlighter):
     # SYNTAX HIGHLIGHTING
     # ==========================================
 
+    def set_monochrome(self, enabled):
+
+        self.monochrome = bool(enabled)
+        self.rehighlight()
+
     def highlightBlock(self, text):
+
+        if getattr(self, "monochrome", False):
+            self.setFormat(
+                0,
+                self.text_length(text),
+                self.make_format("#DDDDDD")
+            )
+            return
+
 
         if self.ini_mode:
             self.highlight_ini(text)

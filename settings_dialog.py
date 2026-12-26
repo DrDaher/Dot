@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QTabWidget,
     QFontComboBox,
+    QComboBox,
     QSpinBox,
     QColorDialog,
     QFormLayout
@@ -119,6 +120,19 @@ class SettingsDialog(QDialog):
         form.addRow("Font family", self.editor_font)
         form.addRow("Font size", self.editor_size)
 
+        self.syntax_mode = QComboBox()
+        self.syntax_mode.addItems(["Colour", "Monochrome"])
+
+        monochrome = self.main_window.settings.value(
+            "editor/monochrome", False, type=bool
+        )
+
+        self.syntax_mode.setCurrentIndex(
+            1 if monochrome else 0
+        )
+
+        form.addRow("Syntax highlighting", self.syntax_mode)
+
         for key, label in COLOR_LABELS.items():
             button = QPushButton()
             button.setMinimumWidth(120)
@@ -169,6 +183,10 @@ class SettingsDialog(QDialog):
             self.update_editor_sample
         )
         self.editor_size.valueChanged.connect(
+            self.update_editor_sample
+        )
+
+        self.syntax_mode.currentIndexChanged.connect(
             self.update_editor_sample
         )
 
@@ -231,6 +249,13 @@ class SettingsDialog(QDialog):
             self.editor_colors
         )
 
+        monochrome = self.syntax_mode.currentIndex() == 1
+
+        self.sample_highlighter.set_monochrome(monochrome)
+
+        for button in self.color_buttons.values():
+            button.setEnabled(not monochrome)
+
     def restore_editor_defaults(self):
 
         self.editor_colors = dict(DEFAULT_COLORS)
@@ -240,6 +265,7 @@ class SettingsDialog(QDialog):
         )
 
         self.editor_size.setValue(DEFAULT_SIZE)
+        self.syntax_mode.setCurrentIndex(0)
 
         for key in self.editor_colors:
             self.update_color_button(key)
@@ -258,6 +284,11 @@ class SettingsDialog(QDialog):
         settings.setValue(
             "editor/font_size",
             self.editor_size.value()
+        )
+
+        settings.setValue(
+            "editor/monochrome",
+            self.syntax_mode.currentIndex() == 1
         )
 
         for key, color in self.editor_colors.items():
